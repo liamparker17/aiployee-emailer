@@ -11,5 +11,5 @@
     "test": "npm -w server run test",
     "migrate": "npm -w server run migrate"
   },
-  "engines": { "node": ">=24" }
+  "engines": { "node": "24.x" }
 }
