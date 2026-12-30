@@ -3,7 +3,7 @@ import { z } from 'zod';
 import {
   requireTenantCtx, requireCtx, sendError, AppError,
   generateInviteToken, hashInviteToken, INVITE_TTL_MS, RateLimiter,
-  startConnect, connectStatus, pgInviteStore,
+  startConnect, connectStatus, msAppFor, pgInviteStore,
   countRecentConnectInvites, INVITES_PER_TENANT_PER_DAY, insertConnectInvite, listConnectInvites, revokeConnectInvite, deleteConnectInvite,
   createGraphSender, DEFAULT_MS_GRAPH_CLIENT_ID, DEFAULT_MS_TENANT,
   getSenderByEmailAnyTenant, getDefaultSender, insertEmail, dispatchEmail,
@@ -20,7 +20,10 @@ const CreateBody = z.object({
   displayName: z.string().trim().min(1).max(120).optional(),
   allowShared: z.boolean().default(false),
   tenantId: z.string().uuid().optional(),
-});
+  // The customer's own Entra app registration. Both or neither.
+  msClientId: z.string().trim().toLowerCase().uuid().optional(),
+  msTenantId: z.string().trim().toLowerCase().uuid().optional(),
+}).refine(b => !b.msClientId === !b.msTenantId, { message: 'Enter both the application ID and the directory ID, or neither', path: ['msTenantId'] });
 const TokenBody = z.object({ token: z.string().min(1).max(200) });
 const IdParam = z.object({ id: z.string().uuid() });
 
@@ -58,9 +61,10 @@ export async function registerConnectInviteRoutes(app: FastifyInstance, opts: Co
     oauthTenant: DEFAULT_MS_TENANT,
     // Identical to POST /api/m365/graph-send/complete (createGraphSender with the same client + tenant).
     async createSender(inv: InviteRow, refreshToken: string) {
+      const ms = msAppFor(inv);
       const base = { tenantId: inv.tenant_id, username: inv.mailbox, fromDomain: inv.mailbox.split('@')[1] ?? '',
-        displayName: inv.display_name, isDefault: false, clientId: DEFAULT_MS_GRAPH_CLIENT_ID,
-        oauthTenant: DEFAULT_MS_TENANT, refreshToken };
+        displayName: inv.display_name, isDefault: false, clientId: ms.clientId,
+        oauthTenant: ms.tenant, refreshToken };
       let r;
       try {
         r = await createGraphSender(app.pool, app.cfg.encKey, { ...base, name: inv.display_name });
@@ -109,6 +113,7 @@ export async function registerConnectInviteRoutes(app: FastifyInstance, opts: Co
         displayName: body.displayName ?? body.mailbox, allowShared: body.allowShared,
         tokenHash: hashInviteToken(token), expiresAt: new Date(now.getTime() + INVITE_TTL_MS),
         createdByUserId: ctx.userId ?? null, createdByEmail: creatorEmail,
+        msClientId: body.msClientId, msTenant: body.msTenantId,
       });
       const connectUrl = `${app.cfg.publicBaseUrl.replace(/\/+$/, '')}/connect/${token}`;
       const mail = inviteEmail({ mailbox: inv.mailbox, inviter: creatorEmail, company: t.rows[0].name, url: connectUrl, shared: inv.allow_shared });

@@ -50,6 +50,8 @@ export interface InviteRow {
   device_expires_at: Date | null; poll_interval: number; next_poll_at: Date | null;
   restarts: number; start_count: number; mismatch_count: number; transient_fails: number;
   failure_reason: string | null; sender_id: string | null; connected_at: Date | null; created_at: Date;
+  /** The customer's own Entra app (single tenant, public client). Both set, or both NULL = the default client. */
+  ms_client_id: string | null; ms_tenant: string | null;
 }
 export type InvitePatch = Partial<Omit<InviteRow, 'id' | 'tenant_id' | 'token_hash' | 'created_at'>>;
 
@@ -96,6 +98,12 @@ export type PublicView =
   | { state: 'declined'; message: string }
   | { state: 'failed'; message: string };
 
+/** Which Microsoft app this invite signs in with. Start, poll and the stored sender must all use the same one. */
+export function msAppFor(inv: Pick<InviteRow, 'ms_client_id' | 'ms_tenant'>, d: Pick<ConnectDeps, 'clientId' | 'oauthTenant'> = {}): { clientId: string; tenant: string } {
+  if (inv.ms_client_id && inv.ms_tenant) return { clientId: inv.ms_client_id, tenant: inv.ms_tenant };
+  return { clientId: d.clientId ?? DEFAULT_MS_GRAPH_CLIENT_ID, tenant: d.oauthTenant ?? DEFAULT_MS_TENANT };
+}
+
 const nowOf = (d: ConnectDeps) => (d.now ? d.now() : new Date());
 
 function safeVerificationUri(u: string): string {
@@ -137,8 +145,7 @@ async function beginFlow(d: ConnectDeps, inv: InviteRow, isRestart: boolean): Pr
   let dc;
   try {
     dc = await startDeviceCode({
-      clientId: d.clientId ?? DEFAULT_MS_GRAPH_CLIENT_ID,
-      tenant: d.oauthTenant ?? DEFAULT_MS_TENANT,
+      ...msAppFor(inv, d),
       scope: inv.allow_shared ? CONNECT_SCOPE_SHARED : CONNECT_SCOPE,
       fetchImpl: d.fetchImpl as never,
     });
@@ -177,11 +184,12 @@ type Poll =
   | { kind: 'ok'; accessToken: string; refreshToken: string | null }
   | { kind: 'pending' } | { kind: 'transient' } | { kind: 'slow_down' } | { kind: 'expired' } | { kind: 'declined' } | { kind: 'error' };
 
-async function pollMicrosoft(d: ConnectDeps, deviceCode: string): Promise<Poll> {
-  const url = `https://login.microsoftonline.com/${encodeURIComponent(d.oauthTenant ?? DEFAULT_MS_TENANT)}/oauth2/v2.0/token`;
+async function pollMicrosoft(d: ConnectDeps, inv: InviteRow, deviceCode: string): Promise<Poll> {
+  const ms = msAppFor(inv, d);
+  const url = `https://login.microsoftonline.com/${encodeURIComponent(ms.tenant)}/oauth2/v2.0/token`;
   const body = new URLSearchParams({
     grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
-    client_id: d.clientId ?? DEFAULT_MS_GRAPH_CLIENT_ID, device_code: deviceCode,
+    client_id: ms.clientId, device_code: deviceCode,
   }).toString();
   let j: Record<string, unknown>;
   try {
@@ -254,7 +262,7 @@ export async function connectStatus(d: ConnectDeps, token: unknown): Promise<Pub
   if (!(await d.store.claimPoll(inv.id, now, next))) return waitingView(inv);
 
   const deviceCode = decrypt(inv.device_code_enc, d.encKey);
-  const p = await pollMicrosoft(d, deviceCode);
+  const p = await pollMicrosoft(d, inv, deviceCode);
 
   switch (p.kind) {
     case 'pending':

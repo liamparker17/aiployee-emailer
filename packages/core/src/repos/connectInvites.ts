@@ -3,23 +3,25 @@ import type { InviteRow, InvitePatch, InviteStore } from '../connect/emailedConn
 
 const COLS = `id, tenant_id, mailbox, recipient_email, display_name, allow_shared, token_hash, status, expires_at, used_at,
   created_by_user_id, created_by_email, device_code_enc, user_code, verification_uri, device_expires_at, poll_interval,
-  next_poll_at, restarts, start_count, mismatch_count, transient_fails, failure_reason, sender_id, connected_at, created_at`;
+  next_poll_at, restarts, start_count, mismatch_count, transient_fails, failure_reason, sender_id, connected_at, created_at,
+  ms_client_id, ms_tenant`;
 
 export async function insertConnectInvite(pool: pg.Pool, i: {
   tenantId: string; mailbox: string; recipientEmail: string; displayName: string; allowShared: boolean;
   tokenHash: string; expiresAt: Date; createdByUserId: string | null; createdByEmail: string;
+  msClientId?: string | null; msTenant?: string | null;
 }): Promise<InviteRow> {
   const r = await pool.query<InviteRow>(
-    `INSERT INTO m365_connect_invites(tenant_id, mailbox, recipient_email, display_name, allow_shared, token_hash, expires_at, created_by_user_id, created_by_email)
-     VALUES ($1,lower($2),lower($3),$4,$5,$6,$7,$8,$9) RETURNING ${COLS}`,
-    [i.tenantId, i.mailbox, i.recipientEmail, i.displayName, i.allowShared, i.tokenHash, i.expiresAt, i.createdByUserId, i.createdByEmail]);
+    `INSERT INTO m365_connect_invites(tenant_id, mailbox, recipient_email, display_name, allow_shared, token_hash, expires_at, created_by_user_id, created_by_email, ms_client_id, ms_tenant)
+     VALUES ($1,lower($2),lower($3),$4,$5,$6,$7,$8,$9,$10,$11) RETURNING ${COLS}`,
+    [i.tenantId, i.mailbox, i.recipientEmail, i.displayName, i.allowShared, i.tokenHash, i.expiresAt, i.createdByUserId, i.createdByEmail, i.msClientId ?? null, i.msTenant ?? null]);
   return r.rows[0];
 }
 
 /** Admin listing — never selects token_hash/device_code_enc. */
 export async function listConnectInvites(pool: pg.Pool, tenantId: string) {
   const r = await pool.query(
-    `SELECT id, mailbox, recipient_email, display_name, allow_shared, status, expires_at, used_at, failure_reason, connected_at, created_at
+    `SELECT id, mailbox, recipient_email, display_name, allow_shared, ms_client_id, ms_tenant, status, expires_at, used_at, failure_reason, connected_at, created_at
      FROM m365_connect_invites WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 100`, [tenantId]);
   return r.rows;
 }

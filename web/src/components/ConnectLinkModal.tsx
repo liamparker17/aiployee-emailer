@@ -10,10 +10,12 @@ export default function ConnectLinkModal({ open, onClose }: { open: boolean; onC
   const [recipient, setRecipient] = useState('');
   const [name, setName] = useState('');
   const [shared, setShared] = useState(false);
+  const [clientId, setClientId] = useState('');
+  const [directoryId, setDirectoryId] = useState('');
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<Created | null>(null);
 
-  const reset = () => { setMailbox(''); setRecipient(''); setName(''); setShared(false); setCreated(null); };
+  const reset = () => { setMailbox(''); setRecipient(''); setName(''); setShared(false); setClientId(''); setDirectoryId(''); setCreated(null); };
   const close = () => { reset(); onClose(); };
 
   const submit = async (e: FormEvent) => {
@@ -25,6 +27,7 @@ export default function ConnectLinkModal({ open, onClose }: { open: boolean; onC
         body: JSON.stringify({
           mailbox: mailbox.trim(), recipientEmail: (recipient || mailbox).trim(),
           displayName: name.trim() || undefined, allowShared: shared,
+          msClientId: clientId.trim() || undefined, msTenantId: directoryId.trim() || undefined,
         }),
       });
       setCreated(r);
@@ -54,6 +57,8 @@ export default function ConnectLinkModal({ open, onClose }: { open: boolean; onC
             <input type="checkbox" checked={shared} onChange={e => setShared(e.target.checked)} />
             Shared mailbox: allow a user with Send As rights to sign in (verified with a test send)
           </label>
+          <Field label="Customer's own Microsoft app: application (client) ID"><Input value={clientId} required={!!directoryId.trim()} onChange={e => setClientId(e.target.value)} placeholder="Optional. Leave blank for the standard app" /></Field>
+          <Field label="Customer's directory (tenant) ID"><Input value={directoryId} required={!!clientId.trim()} onChange={e => setDirectoryId(e.target.value)} placeholder="Only with an application ID" /></Field>
           <div className="flex gap-2 justify-end">
             <Button variant="ghost" type="button" onClick={close}>Cancel</Button>
             <Button type="submit" disabled={busy}>{busy ? 'Sending…' : 'Email link'}</Button>
