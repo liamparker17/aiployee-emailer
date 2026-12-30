@@ -283,3 +283,38 @@ describe('existing senders are unaffected', () => {
     expect(r.rows[0].oauth_scope).toBeNull();
   });
 });
+
+describe("the customer's own Microsoft app", () => {
+  const APP = '11111111-2222-4333-8444-555555555555', DIR = '66666666-7777-4888-9999-aaaaaaaaaaaa';
+  it('start, poll, stored sender and later sends all use that app and directory', async () => {
+    const w = await world();
+    const c = await w.invite({ mailbox: MAILBOX, recipientEmail: MAILBOX, msClientId: APP.toUpperCase(), msTenantId: ` ${DIR} ` });
+    expect(c.statusCode).toBe(201);
+    const token = tokenFrom((c.json() as { connectUrl: string }).connectUrl);
+    calls = [];
+    await pub('start', token);
+    clock = new Date(clock.getTime() + 6000);
+    tokenQueue.push({ access_token: ACCESS, refresh_token: REFRESH, expires_in: 3600 });
+    expect((await pub('status', token)).json()).toMatchObject({ state: 'connected' });
+    const send = await app.inject({ method: 'POST', url: '/v1/emails', headers: { authorization: `Bearer ${w.faKey}` },
+      payload: { from: MAILBOX, to: 'someone@example.com', subject: 's', html: '<p>x</p>' } });
+    expect((send.json() as { status: string }).status).toBe('sent');
+    const ms = calls.filter(x => x.url.includes('login.microsoftonline.com'));
+    expect(ms.map(x => x.url.split('/').pop())).toEqual(['devicecode', 'token', 'token']);
+    for (const x of ms) {
+      expect(x.url.startsWith(`https://login.microsoftonline.com/${DIR}/oauth2/v2.0/`)).toBe(true);
+      expect(x.init!.body).toContain(`client_id=${APP}`);
+      expect(x.init!.body).not.toContain('client_secret');
+    }
+    const r = await pool.query('SELECT oauth_client_id, oauth_tenant FROM smtp_configs WHERE username=$1', [MAILBOX]);
+    expect(r.rows[0]).toEqual({ oauth_client_id: APP, oauth_tenant: DIR });
+  });
+
+  it('refuses half an app or a malformed ID', async () => {
+    const w = await world();
+    for (const bad of [{ msClientId: APP }, { msTenantId: DIR }, { msClientId: APP, msTenantId: 'common' }, { msClientId: 'x/../y', msTenantId: DIR }]) {
+      expect((await w.invite({ mailbox: MAILBOX, recipientEmail: MAILBOX, ...bad })).statusCode).toBe(400);
+    }
+    expect((await pool.query('SELECT count(*)::int AS n FROM m365_connect_invites')).rows[0].n).toBe(0);
+  });
+});
